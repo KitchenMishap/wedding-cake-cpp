@@ -35,7 +35,7 @@ void assert_contains_pi(const RangeBounded auto& container, const GlobalPi globa
 
 /// Enforces that T can execute a ReverseLookup: HashBytes<N> -> GlobalPi
 template<typename T, size_t HashBytesCount>
-concept ReverseLookupable = requires(T& obj, const HashBytes<HashBytesCount>& hash) {
+concept ReverseLookupable = requires(const T& obj, const HashBytes<HashBytesCount>& hash) {
     { obj.reverse_lookup(hash) } -> std::same_as<GlobalPi>;
 };
 
