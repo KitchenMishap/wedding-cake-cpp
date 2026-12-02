@@ -31,24 +31,21 @@ void ingestor_worker(const std::stop_token please_stop,
 
                 // 1. Ingestion Loop: Continuously fill active Hatchling and spill into new ST00s if needed
                 while (!ram_buffer.empty()) {
-                    auto& st00 = ingester_tier_folder.hatchling();
+                    bool needs_promotion = false;
 
-                    // 2. Consume hashes from RAM buffer into Hatchling
-                    size_t consumed_count = st00.append_hashes(ram_buffer);
+                    ingester_tier_folder.with_hatchling_for_write([&](auto& st00) {
+                        size_t consumed_count = st00.append_hashes(ram_buffer);
+                        if (consumed_count > 0) {
+                            ram_buffer.erase(ram_buffer.begin(), ram_buffer.begin() + consumed_count);
+                        }
+                        needs_promotion = (st00.remaining_capacity() == 0);
+                    });
 
-                    // 3. Erase consumed items from RAM buffer immediately
-                    if (consumed_count > 0) {
-                        ram_buffer.erase(ram_buffer.begin(), ram_buffer.begin() + consumed_count);
-                    } else {
-                        // Prevent infinite loop if append_hashes fails to consume items
-                        break;      // ToDo: Needed?
-                    }
-
-                    // 4. If Hatchling is full, promote to BufferRoom and spawn fresh Hatchling
-                    if (st00.remaining_capacity() == 0) {
+                    if (needs_promotion) {
+                        // Blocks here if IngesterTierFolder is currently pinned for lookup!
                         ingester_tier_folder.promote_hatchling_and_spawn_next();
                     }
-                } // Loop repeats if ram_buffer still contains remaining hashes
+                }
 
                 // Invariant: ram_buffer is now completely drained!
                 assert(ram_buffer.empty() && "ingester_worker(): Expected RAM buffer to be fully drained");
