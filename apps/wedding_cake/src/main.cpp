@@ -4,9 +4,12 @@
 int main() {
     //wedding_cake::Store<32> store(wedding_cake::CreateNewOnDisk{}, "ExampleBasePath");
 
-    wedding_cake::Ingester<32> ingester("ExampleBasePath");
-
-    // Note that you need to manually delete the folder first
+    constexpr auto base_path = "ExampleBasePath";
+    if (std::filesystem::exists(base_path)) {
+        std::cerr << std::string("Please manually delete the previous ") + base_path + " before running main()";
+        return -1;
+    }
+    wedding_cake::Ingester<32> ingester(base_path);
 
     // 10 is enough to start a tier 1.
     // At time of writing, specifying 10 or more blocks will cause the program to block.
