@@ -58,6 +58,8 @@ private:
     // The ingester
     Ingester<HashBytesCount> ingester_;
 
+    mutable std::mutex topology_mutex_;     // Protects the following vectors
+
     // The Tier Folders
     // Use ingester_.tier_folder() as tier 0 (tier_folders[0]==nullptr!)
     std::vector<std::unique_ptr<TierNFolder<HashBytesCount>>> tier_folders_;
@@ -117,7 +119,7 @@ StoreB<HashBytesCount>::StoreB(std::filesystem::path base_path)
             } else {
                 transition_proxies_.push_back(std::make_unique<
                     TierNTransitionProxy<TierNFolder<HashBytesCount>, HashBytesCount>>(
-                    tier_folders_[tier_index - 1].get(), tier.get()));
+                    tier_folders_[tier_index - 1].get(), tier_folders_.back().get()));
                 transition_workers_.push_back(std::make_unique<
                     TierNTransitionWorker<TierNFolder<HashBytesCount>, HashBytesCount>>(
                     transition_proxies_.back().get(),
@@ -138,6 +140,8 @@ StoreB<HashBytesCount>::StoreB(std::filesystem::path base_path)
 template<size_t HashBytesCount>
 void StoreB<HashBytesCount>::create_tier_if_needed(int tier_index) {
     MISHAP_ASSERT(tier_index != 0, "create_tier_if_needed(): should never need to create ingester tier");
+    std::cout << "Creating tier " << tier_index << std::endl;
+    std::lock_guard<std::mutex> lock(topology_mutex_);
     if (tier_folders_.size() > tier_index && tier_folders_[tier_index] != nullptr) {
         return; // Tier folder already exists
     }
@@ -148,17 +152,26 @@ void StoreB<HashBytesCount>::create_tier_if_needed(int tier_index) {
             tier_index, base_path_, new_offset));
         // Wire the existing ingester proxy to the new tier as lower_tier
         transition_proxies_0_.set_lower_tier(tier_folders_.back().get());
+        // Set a callback
+        tier_folders_.back()->set_on_full_callback([this, tier_index]() {
+            create_tier_if_needed(tier_index + 1);
+        });
     } else {
         // Previous tier folder was not ingester
         tier_folders_.push_back(std::make_unique<TierNFolder<HashBytesCount>>(
             tier_index, base_path_, new_offset));
         // Wire the existing proxy to the new tier as lower_tier
         transition_proxies_.back()->set_lower_tier(tier_folders_.back().get());
+        // Set a callback
+        tier_folders_.back()->set_on_full_callback([this, tier_index]() {
+            create_tier_if_needed(tier_index + 1);
+        });
     }
     // Create the transition objects to the next tier (for when it finally arrives someday)
     transition_proxies_.push_back(std::make_unique<
         TierNTransitionProxy<TierNFolder<HashBytesCount>, HashBytesCount>>(
         tier_folders_.back().get()));   // Next tier doesn't exist yet
+    auto* previous_workers_tip = transition_workers_.back().get();
     transition_workers_.push_back(std::make_unique<
         TierNTransitionWorker<TierNFolder<HashBytesCount>, HashBytesCount>>(
         transition_proxies_.back().get(),
@@ -168,6 +181,12 @@ void StoreB<HashBytesCount>::create_tier_if_needed(int tier_index) {
     transition_lookups_.push_back(std::make_unique<
         TierNTransitionLookup<TierNFolder<HashBytesCount>, HashBytesCount>>(
         transition_proxies_.back().get()));
+    // Now that previous_workers_tip has a "next" tier folder to "work" into, start the worker
+    if (tier_index == 1) {
+        transition_workers_0_.start();
+    } else {
+        previous_workers_tip->start();
+    }
 }
 
 template<size_t HashBytesCount>
@@ -194,13 +213,69 @@ GlobalPi StoreB<HashBytesCount>::next_offset() const {
 
 template<size_t HashBytesCount>
 std::optional<HashBytes<HashBytesCount>> StoreB<HashBytesCount>::forward_lookup(const GlobalPi& global_pi) const {
-    MISHAP_ASSERT(false, "Sorry! Not implemented until we have a Foreperson");
-    return std::nullopt;
+    // First we pin the ingester and look in there
+    {
+        std::lock_guard<std::mutex> lock(ingester_.pin_and_lock_mutex());
+
+        // First check the buffer
+        if (contains_pi(ingester_.buffer(), global_pi)) {
+            return ingester_.buffer().forward_lookup(global_pi);
+        }
+
+        // Then check the hatchling
+        bool in_hatchline_range = false;
+        auto hatchling_result = ingester_.tier_folder().with_hatchling_for_read(
+            [&](const auto& hatchling) -> std::optional<HashBytes<HashBytesCount>> {
+                if (contains_pi(hatchling, global_pi)) {
+                    in_hatchline_range = true;
+                    return hatchling.forward_lookup(global_pi);
+                }
+                return std::nullopt;
+            }
+        );
+
+        if (in_hatchline_range) {
+            return hatchling_result;
+        }
+    }
+
+    // ToDo Then check the transition proxies
+    {
+        // Only now that we're accessing the topology arrays do we acquire the topology lock
+        std::lock_guard<std::mutex> lock(topology_mutex_);
+        MISHAP_ASSERT(false, "Sorry! Not implemented yet beyond ingester");
+        return std::nullopt;
+    }
 }
+
 template<size_t HashBytesCount>
 GlobalPi StoreB<HashBytesCount>::reverse_lookup(const HashBytes<HashBytesCount>& hash) const {
-    MISHAP_ASSERT(false, "Sorry! Not implemented until we have a Foreperson");
-    return GLOBAL_PI_NO_MATCH;
+    // First we pin the ingester and look in there
+    {
+        std::lock_guard<std::mutex> lock(ingester_.pin_and_lock_mutex());
+
+        // First check the buffer
+        auto result = ingester_.buffer().reverse_lookup(hash);
+        if (result != GLOBAL_PI_NO_MATCH) {
+            return result;
+        }
+
+        // Then check the hatchling
+        auto hatchling_result = ingester_.tier_folder().with_hatchling_for_read(
+    [&](const auto& hatchling) -> GlobalPi {
+            return hatchling.reverse_lookup(hash);
+        });
+        if (hatchling_result != GLOBAL_PI_NO_MATCH) {
+            return hatchling_result;
+        }
+    }
+    // ToDo Then check the transition proxies
+    {
+        // Only now that we're accessing the topology arrays do we acquire the topology lock
+        std::lock_guard<std::mutex> lock(topology_mutex_);
+        MISHAP_ASSERT(false, "Sorry! Not implemented yet beyond ingester");
+        return GLOBAL_PI_NO_MATCH;
+    }
 }
 
 template<size_t HashBytesCount>
@@ -211,13 +286,15 @@ std::filesystem::path StoreB<HashBytesCount>::ensure_base_dir_created(std::files
 
 template<size_t HashBytesCount>
 void StoreB<HashBytesCount>::start_workers() {
-    for (int i = 0; i < transition_workers_.size(); i++)
+    // We don't start() the last one as it has no lower tier yet to work "to"
+    for (int i = 0; i < transition_workers_.size() - 1; i++) {
         if (i==0) {
             // worker 0 has a bespoke object instead of transition_workers_[0] (which is nullptr)
             transition_workers_0_.start();
         } else {
             transition_workers_[i]->start();
         }
+    }
 }
 
 }

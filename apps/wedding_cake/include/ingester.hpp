@@ -19,7 +19,7 @@ public:
     explicit Ingester(const std::filesystem::path& base_path)
         : ingester_tier_folder_(base_path)
         , ingester_buffer_(get_downstream_remaining_capacity(ingester_tier_folder_),
-                            get_downstream_next_offset(ingester_tier_folder_))
+                            get_downstream_next_offset(ingester_tier_folder_), *this)
         // std::jthread automatically creates a stop token and passes it as parameter 1 to ingestor_worker!
         , worker_thread_(&ingestor_worker<HashBytesCount>,
                          std::ref(ingester_buffer_),
@@ -45,6 +45,12 @@ public:
     Ingester& operator=(Ingester&&) = delete;
 
     IngesterTierFolder<HashBytesCount>& tier_folder() { return ingester_tier_folder_; }
+    const IngesterTierFolder<HashBytesCount>& tier_folder() const { return ingester_tier_folder_; }
+
+    IngesterBuffer<HashBytesCount>& buffer() { return ingester_buffer_; }
+    const IngesterBuffer<HashBytesCount>& buffer() const { return ingester_buffer_; }
+
+    std::mutex& pin_and_lock_mutex() const { return pin_and_lock_mutex_; }
 
     // Client interface
     // This can block (which is fine)
@@ -75,6 +81,8 @@ private:
 
     // std::jthread automatically manages stop token lifetime and joins on destruction
     std::jthread worker_thread_;
+
+    mutable std::mutex pin_and_lock_mutex_;
 
     static uint64_t get_downstream_remaining_capacity(const IngesterTierFolder<HashBytesCount>& ingester_tier_folder) {
         return ingester_tier_folder.hatchling().remaining_capacity();

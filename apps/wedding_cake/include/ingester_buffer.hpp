@@ -17,16 +17,20 @@
 namespace wedding_cake {
 
 template<size_t HashBytesCount>
+class Ingester;
+
+template<size_t HashBytesCount>
 class IngesterBuffer {
 public:
     using HashItem = std::optional<HashBytes<HashBytesCount>>;
     using BatchType = std::vector<HashItem>;
 
-    /// @param initial_downstream_remaining_capacity Query from downstream Remainder at startup (e.g., remainder.remaining_capacity())
-    /// @param initial_first_global_pi Query from downstream Remainder at startup (e.g., remainder.next_offset())
-    explicit IngesterBuffer(size_t initial_downstream_remaining_capacity, const GlobalPi initial_first_global_pi)
+    explicit IngesterBuffer(size_t initial_downstream_remaining_capacity,
+        const GlobalPi initial_first_global_pi,
+        Ingester<HashBytesCount>& ingester)
         : downstream_remaining_capacity_(initial_downstream_remaining_capacity)
-        , first_global_pi_(initial_first_global_pi) {
+        , first_global_pi_(initial_first_global_pi)
+        , mutex_(ingester.pin_and_lock_mutex()) {       // ToDo Ugly!
         assert(downstream_remaining_capacity_ > 0
             && "IngestorBuffer: We should always find some downstream capacity at startup");
     }
@@ -161,24 +165,26 @@ public:
     // Support Lookupable concept
     //---------------------------
     GlobalPi first_offset() const {
-        std::lock_guard lock(mutex_);
+        //std::lock_guard lock(mutex_);
         return first_global_pi_;
     }
 
     GlobalPi next_offset() const {
-        std::lock_guard lock(mutex_);
+        //std::lock_guard lock(mutex_);
         return first_global_pi_ + LocalPi(buffer_.size());
     }
 
     std::optional<HashBytes<HashBytesCount>> forward_lookup(GlobalPi global_pi) const {
-        std::lock_guard lock(mutex_);
         assert(contains_pi(*this, global_pi));
-        const auto local_pi_int = distance(global_pi, first_global_pi_);
-        return buffer_[local_pi_int];
+        {
+            //std::lock_guard lock(mutex_); Should already be locked!
+            const auto local_pi_int = distance(global_pi, first_global_pi_);
+            return buffer_[local_pi_int];
+        }
     }
 
     GlobalPi reverse_lookup(const HashBytes<HashBytesCount>& hash) const {
-        std::lock_guard lock(mutex_);
+        // std::lock_guard lock(mutex_); Should already be locked!
         auto it = reverse_lookup_map_.find(hash);
         if (it != reverse_lookup_map_.end()) {
             return it->second + first_global_pi_;
@@ -192,7 +198,8 @@ private:
     std::map<HashBytes<HashBytesCount>, LocalPi> reverse_lookup_map_;
     GlobalPi first_global_pi_;
 
-    mutable std::mutex mutex_;
+    std::mutex& mutex_;     // ToDo: Ugly!
+
     std::condition_variable can_feed_cv_;
     std::condition_variable has_items_cv_;
     std::condition_variable flush_done_cv_;
