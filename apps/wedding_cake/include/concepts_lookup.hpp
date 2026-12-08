@@ -17,11 +17,6 @@ concept ForwardLookupable = RangeBounded<T> && requires(const T& obj, GlobalPi g
     { obj.forward_lookup(global_pi) } -> std::same_as<std::optional<HashBytes<HashBytesCount>>>;
 };
 
-constexpr bool contains_pi(const RangeBounded auto& container, GlobalPi global_pi) noexcept {
-    return global_pi.to_int() >= container.first_offset().to_int() &&
-           global_pi.to_int() < container.next_offset().to_int();
-}
-
 void assert_contains_pi(const RangeBounded auto& container, const GlobalPi global_pi) noexcept {
     const auto pi_int = global_pi.to_int();
     const auto first_int = container.first_offset().to_int();

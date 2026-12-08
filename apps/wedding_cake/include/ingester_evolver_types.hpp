@@ -178,7 +178,8 @@ size_t Ingester_ST00_RemainderDonut<HashBytesCount>::append_hashes(
 template<size_t HashBytesCount>
 std::optional<HashBytes<HashBytesCount>> Ingester_ST00_RemainderDonut<HashBytesCount>::forward_lookup(
         GlobalPi global_pi) const {
-    assert(contains_pi(*this, global_pi) && "forward_lookup(): Calling container should check bounds");
+    MISHAP_ASSERT( global_pi >= first_offset(), "forward_lookup(): Calling container should check bounds");
+    MISHAP_ASSERT( global_pi < next_offset(), "forward_lookup(): Calling container should check bounds");
     return forward_lookup_vector_[global_pi.to_int() - first_global_pi_.to_int()];
 };
 

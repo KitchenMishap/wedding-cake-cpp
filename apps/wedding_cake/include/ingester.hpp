@@ -19,7 +19,8 @@ public:
     explicit Ingester(const std::filesystem::path& base_path)
         : ingester_tier_folder_(base_path)
         , ingester_buffer_(get_downstream_remaining_capacity(ingester_tier_folder_),
-                            get_downstream_next_offset(ingester_tier_folder_), *this)
+                            get_downstream_next_offset(ingester_tier_folder_),
+                            pin_and_lock_mutex_)
         // std::jthread automatically creates a stop token and passes it as parameter 1 to ingestor_worker!
         , worker_thread_(&ingestor_worker<HashBytesCount>,
                          std::ref(ingester_buffer_),
@@ -74,6 +75,7 @@ public:
 
 private:
     // Member declaration order matters!
+    mutable std::mutex pin_and_lock_mutex_;
     // ingester_tier_folder_ and ingester_buffer_ MUST be declared BEFORE worker_thread_
     // so they are fully initialized BEFORE the thread starts running, and destroyed AFTER the thread joins.
     IngesterTierFolder<HashBytesCount> ingester_tier_folder_;
@@ -81,8 +83,6 @@ private:
 
     // std::jthread automatically manages stop token lifetime and joins on destruction
     std::jthread worker_thread_;
-
-    mutable std::mutex pin_and_lock_mutex_;
 
     static uint64_t get_downstream_remaining_capacity(const IngesterTierFolder<HashBytesCount>& ingester_tier_folder) {
         return ingester_tier_folder.hatchling().remaining_capacity();

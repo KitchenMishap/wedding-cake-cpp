@@ -218,15 +218,16 @@ std::optional<HashBytes<HashBytesCount>> StoreB<HashBytesCount>::forward_lookup(
         std::lock_guard<std::mutex> lock(ingester_.pin_and_lock_mutex());
 
         // First check the buffer
-        if (contains_pi(ingester_.buffer(), global_pi)) {
-            return ingester_.buffer().forward_lookup(global_pi);
+        if (global_pi >= ingester_.buffer().first_offset_unlocked()
+            && global_pi < ingester_.buffer().next_offset_unlocked()) {
+            return ingester_.buffer().forward_lookup_unlocked(global_pi);
         }
 
         // Then check the hatchling
         bool in_hatchline_range = false;
         auto hatchling_result = ingester_.tier_folder().with_hatchling_for_read(
             [&](const auto& hatchling) -> std::optional<HashBytes<HashBytesCount>> {
-                if (contains_pi(hatchling, global_pi)) {
+                if (global_pi >= hatchling.first_offset() && global_pi < hatchling.next_offset()) {
                     in_hatchline_range = true;
                     return hatchling.forward_lookup(global_pi);
                 }
@@ -255,7 +256,7 @@ GlobalPi StoreB<HashBytesCount>::reverse_lookup(const HashBytes<HashBytesCount>&
         std::lock_guard<std::mutex> lock(ingester_.pin_and_lock_mutex());
 
         // First check the buffer
-        auto result = ingester_.buffer().reverse_lookup(hash);
+        auto result = ingester_.buffer().reverse_lookup_unlocked(hash);
         if (result != GLOBAL_PI_NO_MATCH) {
             return result;
         }
