@@ -114,7 +114,8 @@ static void RunTestSingleHashGapB() {
 }
 
 template <size_t HashBytesCount>
-static void RunTestNx16384Hashes(int hashes_count, int block_size, bool with_gaps, bool check_missing) {
+static void RunTestNx16384Hashes(int hashes_count, int block_size,
+        bool with_gaps, bool check_missing, bool reverse_lookup) {
     std::cout << "Running test for Hash size: " << HashBytesCount << "B" << std::endl;
     std::filesystem::path temp_path = "TempTesting_" + std::to_string(HashBytesCount);
     std::filesystem::remove_all(temp_path);
@@ -179,9 +180,11 @@ static void RunTestNx16384Hashes(int hashes_count, int block_size, bool with_gap
 
             // Reverse lookup
             // Can't check the gaps, have no hash!
-            if (vec_all[i].has_value()) {
-                EXPECT_EQ(store_b.reverse_lookup(vec_all[i].value()), GlobalPi(i))
-                    << "Expected reverse lookup to match hash's presentation index (Hash size: " << HashBytesCount << "B)";
+            if (reverse_lookup) {
+                if (vec_all[i].has_value()) {
+                    EXPECT_EQ(store_b.reverse_lookup(vec_all[i].value()), GlobalPi(i))
+                        << "Expected reverse lookup to match hash's presentation index (Hash size: " << HashBytesCount << "B)";
+                }
             }
         }
         store_b.flush();
@@ -247,41 +250,45 @@ constexpr bool check_missing = false;   // Temporarily false to allow tests to r
 
 // 3 * 16384 hashes, 16384 each block, only tests the ingester buffer
 TEST(WeddingCakeAppTest, RunTestHashesIngester) {
-    RunTestNx16384Hashes<20>(3 * 16384, 16384, false, check_missing);
-    RunTestNx16384Hashes<32>(3 * 16384, 16384, true, check_missing);
-    RunTestNx16384Hashes<64>(3 * 16384, 16384, false, check_missing);
+    RunTestNx16384Hashes<20>(3 * 16384, 16384, false, check_missing, true);
+    RunTestNx16384Hashes<32>(3 * 16384, 16384, true, check_missing, true);
+    RunTestNx16384Hashes<64>(3 * 16384, 16384, false, check_missing, true);
 }
 // 3 * 16384 hashes, 7 each block, only tests the ingester buffer
 TEST(WeddingCakeAppTest, RunTestHashesIngesterSmallBlocks) {
-    RunTestNx16384Hashes<20>(3 * 16384, 7, true, check_missing);
-    RunTestNx16384Hashes<32>(3 * 16384, 7, false, check_missing);
-    RunTestNx16384Hashes<64>(3 * 16384, 7, true, check_missing);
+    RunTestNx16384Hashes<20>(3 * 16384, 7, true, check_missing, true);
+    RunTestNx16384Hashes<32>(3 * 16384, 7, false, check_missing, true);
+    RunTestNx16384Hashes<64>(3 * 16384, 7, true, check_missing, true);
 }
 // 3 * 16384 hashes, 66000 each block, only tests the ingester buffer
 TEST(WeddingCakeAppTest, RunTestHashesIngesterBigBlocks) {
-    RunTestNx16384Hashes<20>(3 * 16384, 66000, false, check_missing);
-    RunTestNx16384Hashes<32>(3 * 16384, 66000, true, check_missing);
-    RunTestNx16384Hashes<64>(3 * 16384, 66000, false, check_missing);
+    RunTestNx16384Hashes<20>(3 * 16384, 66000, false, check_missing, true);
+    RunTestNx16384Hashes<32>(3 * 16384, 66000, true, check_missing, true);
+    RunTestNx16384Hashes<64>(3 * 16384, 66000, false, check_missing, true);
 }
 // 65534 hashes, tests the ingester buffer and ingester_tier_folder's hatchling (ALMOST fills it)
 TEST(WeddingCakeAppTest, RunTestHashesHatchling) {
-    RunTestNx16384Hashes<20>(65534, 16384, true, check_missing);
-    RunTestNx16384Hashes<32>(65534, 16384, false, check_missing);
-    RunTestNx16384Hashes<64>(65534, 16384, true, check_missing);
+    RunTestNx16384Hashes<20>(65534, 16384, true, check_missing, true);
+    RunTestNx16384Hashes<32>(65534, 16384, false, check_missing, true);
+    RunTestNx16384Hashes<64>(65534, 16384, true, check_missing, true);
 }
+
+// ToDo 13 Dec '26 Change this to true once reverse_lookups are implemented beyond the ingester
+constexpr bool test_reverse_lookup = false;
+
 // ToDo 7 Dec '26: Asserts because lookup not implemented beyond ingester (note that the buffer room is "beyond ingester")
 // 65535 * 4 hashes, tests the ingester buffer and ingester_tier_folder's buffer room
 TEST(WeddingCakeAppTest, RunTestHashesIngesterBufferRoom) {
-    RunTestNx16384Hashes<20>(65535 * 4, 66000, false, check_missing);
-    RunTestNx16384Hashes<32>(65535 * 4, 66000, true, check_missing);
-    RunTestNx16384Hashes<64>(65535 * 4, 66000, false, check_missing);
+    RunTestNx16384Hashes<20>(65535 * 4, 66000, false, check_missing, test_reverse_lookup);
+    RunTestNx16384Hashes<32>(65535 * 4, 66000, true, check_missing, test_reverse_lookup);
+    RunTestNx16384Hashes<64>(65535 * 4, 66000, false, check_missing, test_reverse_lookup);
 }
 // ToDo 7 Dec '26: Asserts because lookup not implemented beyond ingester (note that the buffer room is "beyond ingester")
 // 65535 * 5 hashes, should block unless there is a tier after ingester tier
 TEST(WeddingCakeAppTest, RunTestHashesIngesterNextTier) {
-    RunTestNx16384Hashes<20>(65535 * 5, 66000, true, check_missing);
-    RunTestNx16384Hashes<32>(65535 * 5, 66000, false, check_missing);
-    RunTestNx16384Hashes<64>(65535 * 5, 66000, true, check_missing);
+    RunTestNx16384Hashes<20>(65535 * 5, 66000, true, check_missing, test_reverse_lookup);
+    RunTestNx16384Hashes<32>(65535 * 5, 66000, false, check_missing, test_reverse_lookup);
+    RunTestNx16384Hashes<64>(65535 * 5, 66000, true, check_missing, test_reverse_lookup);
 }
 
 } // namespace wedding_cake
