@@ -206,10 +206,8 @@ static void RunTestNx16384Hashes(int hashes_count, int block_size, bool with_gap
             // Forward lookup
             auto hash = store_b.forward_lookup(GlobalPi(i));
             // CAN check the gaps, expect std::nullopt==std::nullopt
-            if (vec_all[i].has_value()) {
-                EXPECT_EQ(hash, vec_all[i].value())
+            EXPECT_EQ(hash, vec_all[i])
                     << "Expected forward lookup to match GlobalPi's hash (Hash size: " << HashBytesCount << "B)";
-            }
 
             // Reverse lookup
             // Can't check the gaps, have no hash!
