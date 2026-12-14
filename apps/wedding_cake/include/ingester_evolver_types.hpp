@@ -279,7 +279,8 @@ void Ingester_ST00_RemainderDonut<HashBytesCount>::hydrate_self_for_lookup() {
         // Reconstruct full 32-byte hash
         HashBytes<HashBytesCount> full_hash = donut_entries_calculator_.hash_from_prefix_suffix(
             order_entry.ms_prefix_bytes,
-            suffix_entry.ls_suffix_bytes
+            suffix_entry.ls_suffix_bytes,
+            true
         );
 
         const LocalPi current_local_pi{forward_lookup_vector_.size()};

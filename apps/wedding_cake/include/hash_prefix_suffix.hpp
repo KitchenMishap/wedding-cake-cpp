@@ -122,6 +122,37 @@ LsSuffixBytes ls_suffix_bytes(const HashBytes<HashBytesCount>& hash, const uint8
     return LsSuffixBytes(full_span.subspan(0, suffix_bytes_count));
 }
 
+// A utility for constructing an MsPrefixBytes given a prefix index
+template<size_t HashBytesCount>
+[[nodiscard]] MsPrefixBytes ms_prefix_bytes(
+        const uint64_t prefix_index,
+        const uint8_t prefix_bits_count,
+        HashBytes<HashBytesCount>& scratch) noexcept
+{
+    assert(prefix_bits_count <= 64 && "Prefix exceeds 64 bits");
+    assert(prefix_bits_count <= HashBytesCount * 8 && "Prefix exceeds hash bit width");
+
+    if (prefix_bits_count == 0) {
+        return MsPrefixBytes{};
+    }
+
+    const size_t prefix_bytes_count = (prefix_bits_count + 7) / 8;
+    const size_t unused_low_bits = (prefix_bytes_count * 8) - prefix_bits_count;
+
+    const uint64_t max_bits_mask = (prefix_bits_count == 64)
+        ? ~0ULL
+        : ((1ULL << prefix_bits_count) - 1);
+    const uint64_t shifted = (prefix_index & max_bits_mask) << unused_low_bits;
+
+    const size_t start_offset = HashBytesCount - prefix_bytes_count;
+    for (size_t i = 0; i < prefix_bytes_count; ++i) {
+        scratch.bytes[start_offset + i] = static_cast<std::uint8_t>((shifted >> (i * 8)) & 0xFFu);
+    }
+
+    std::span<const std::uint8_t> full_span(scratch.bytes.data(), HashBytesCount);
+    return MsPrefixBytes(full_span.subspan(start_offset, prefix_bytes_count));
+}
+
 // ============================================================================
 // MASKED BYTE EXTRACTORS
 // ============================================================================

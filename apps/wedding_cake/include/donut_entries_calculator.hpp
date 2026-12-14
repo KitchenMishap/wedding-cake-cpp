@@ -225,11 +225,12 @@ public:
         LocalPi local_pi{0};
     };
 
-    /// Reconstructs the original full HashBytes<HashBytesCount> from masked prefix and suffix bytes.
+    /// Reconstructs the original full HashBytes<HashBytesCount> from prefix and suffix bytes.
     /// Perfectly handles overlapping byte when prefix_bits_count is not a multiple of 8.
     HashBytes<HashBytesCount> hash_from_prefix_suffix(
         MsPrefixBytes ms_prefix,
-        LsSuffixBytes ls_suffix) const
+        LsSuffixBytes ls_suffix,
+        bool assert_overlap) const
     {
         HashBytes<HashBytesCount> full_hash{};
 
@@ -252,10 +253,12 @@ public:
                             this->prefix_bytes_count_ - 1);
             }
 
-            // Redundant assertion: byte 0 of Little-Endian prefix must match full_hash overlap byte
-            if (full_hash.bytes[prefix_start_idx] != ms_prefix.bytes[0]) {
-                MISHAP_ASSERT(false, "Hash Prefix/Suffix overlapping byte does not match");
-                throw DatabaseCorruptException("Hash Prefix/Suffix overlapping byte does not match");
+            if (assert_overlap) {
+                // Full unmasked prefix vs unmasked suffix: entire overlap byte must match
+                if (full_hash.bytes[prefix_start_idx] != ms_prefix.bytes[0]) {
+                    MISHAP_ASSERT(false, "Hash Prefix/Suffix overlapping byte does not match");
+                    throw DatabaseCorruptException("Hash Prefix/Suffix overlapping byte does not match");
+                }
             }
         }
 

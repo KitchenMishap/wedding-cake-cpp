@@ -50,7 +50,7 @@ bool bake_donut(
     const std::filesystem::path& destination_folder,
     const size_t source_prefix_bits_count,
     const size_t delta_prefix_bits_count,
-    const GlobalPi first_global_pi,
+    const GlobalPi target_first_global_pi,
     const size_t source_entries_per_donut)
 {
     using namespace files_manifest;
@@ -71,10 +71,19 @@ bool bake_donut(
     const size_t num_target_prefixes      = 1ULL << target_prefix_bits_count;
 
     DonutEntriesCalculator<HashBytesCount> target_calc(
-        target_prefix_bits_count, first_global_pi, target_entries_per_donut);
+        target_prefix_bits_count, target_first_global_pi, target_entries_per_donut);
 
-    DonutEntriesCalculator<HashBytesCount> source_calc(
-        source_prefix_bits_count, first_global_pi, source_entries_per_donut);
+    std::vector<DonutEntriesCalculator<HashBytesCount>> source_calculators;
+    source_calculators.reserve(num_sources);
+    {
+        auto source_first_global_pi = target_first_global_pi;
+        for (size_t i=0; i<num_sources; ++i) {
+            source_calculators.push_back(DonutEntriesCalculator<HashBytesCount>(
+                source_prefix_bits_count, source_first_global_pi, source_entries_per_donut)
+                );
+            source_first_global_pi = source_first_global_pi + LocalPi(source_entries_per_donut);
+        }
+    }
 
     // =========================================================================
     // RECOVERY DISCOVERY & STAGE DETERMINATION
@@ -127,13 +136,21 @@ bool bake_donut(
         const size_t suffix_entry_bytes = target_calc.suffixes_entry_size();
         std::vector<uint8_t> suffix_write_buffer(suffix_entry_bytes);
 
-        const size_t source_suffix_entry_bytes = source_calc.suffixes_entry_size();
+        auto& suitable_calculator = source_calculators[0];  // All are as good as eachother for the following
+        const size_t source_suffix_entry_bytes = suitable_calculator.suffixes_entry_size();
 
-        for (int64_t target_prefix = start_prefix_idx; target_prefix >= 0; --target_prefix) {
+        HashBytes<HashBytesCount> target_prefix_scratch{};
+
+        for (int64_t target_prefix_idx = start_prefix_idx; target_prefix_idx >= 0; --target_prefix_idx) {
             if (stop_token.stop_requested()) {
                 manifest.flush();
                 return false;
             }
+
+            // target_prefix_dx is an index. Convert to an MsPrefix
+            MsPrefixBytes target_prefix_view = ms_prefix_bytes(target_prefix_idx, target_prefix_bits_count, target_prefix_scratch);
+            // False because came from a prefix index, not from disk
+            constexpr bool target_prefix_has_valid_overlap_bits = false;
 
             struct SuffixItem {
                 typename DonutEntriesCalculator<HashBytesCount>::LsSuffixEntriesEntry entry;
@@ -146,7 +163,12 @@ bool bake_donut(
             // READ SOURCE SUFFIXES FOR TARGET PREFIX RANGE
             // -----------------------------------------------------------------
             // The target prefix contains extra delta bits. Map it to the corresponding source prefix.
-            const uint64_t source_prefix = target_prefix >> delta_prefix_bits_count;
+            const uint64_t source_prefix = target_prefix_idx >> delta_prefix_bits_count;
+            HashBytes<HashBytesCount> src_prefix_scratch{};
+            const auto src_prefix_view = ms_prefix_bytes(
+                source_prefix, static_cast<uint8_t>(source_prefix_bits_count), src_prefix_scratch);
+            // False because came from a prefix index, not disk
+            constexpr bool source_prefix_has_valid_overlap_bits = false;
 
             for (size_t src_idx = 0; src_idx < num_sources; ++src_idx) {
                 const auto src_offsets_path = source_folders[src_idx] / PREFIX_OFFSETS_FILE;
@@ -179,17 +201,18 @@ bool bake_donut(
                     suffixes_file.read(reinterpret_cast<char*>(raw_entry_bytes.data()), source_suffix_entry_bytes);
 
                     typename DonutEntriesCalculator<HashBytesCount>::LsSuffixEntriesEntry parsed_entry{};
-                    source_calc.read_ls_suffixes_entry_from_bytes(raw_entry_bytes, parsed_entry);
+                    source_calculators[src_idx].read_ls_suffixes_entry_from_bytes(raw_entry_bytes, parsed_entry);
 
                     // Reconstruct hash to verify if its extra bits match the target prefix exact mask
-                    const auto full_hash = source_calc.hash_from_prefix_suffix(
-                        ms_prefix_bytes(HashBytes<HashBytesCount>{}, static_cast<uint8_t>(source_prefix_bits_count)),
-                        parsed_entry.ls_suffix_bytes);
+                    const auto full_hash = source_calculators[src_idx].hash_from_prefix_suffix(
+                        src_prefix_view,
+                        parsed_entry.ls_suffix_bytes,
+                        source_prefix_has_valid_overlap_bits);
 
                     const auto target_prefix_masked = ms_prefix_bytes_masked(full_hash, static_cast<uint8_t>(target_prefix_bits_count));
                     const uint64_t extracted_target_prefix = target_prefix_masked.to_uint64(target_prefix_bits_count);
 
-                    if (extracted_target_prefix == static_cast<uint64_t>(target_prefix)) {
+                    if (extracted_target_prefix == static_cast<uint64_t>(target_prefix_idx)) {
                         merged_suffixes.push_back(SuffixItem{
                             .entry = parsed_entry,
                             .source_donut_idx = src_idx,
@@ -215,8 +238,11 @@ bool bake_donut(
 
                 // Write suffix record
                 target_calc.write_suffixes_file_entry(
-                    target_calc.hash_from_prefix_suffix(MsPrefixBytes{}, item.entry.ls_suffix_bytes),
-                    item.entry.local_pi + first_global_pi,
+                    target_calc.hash_from_prefix_suffix(
+                        target_prefix_view,
+                        item.entry.ls_suffix_bytes,
+                        target_prefix_has_valid_overlap_bits),
+                    target_first_global_pi + LocalPi(item.source_donut_idx * source_entries_per_donut) + item.entry.local_pi,
                     suffix_write_buffer);
                 manifest.append_to_file(suffixes_fh, suffix_write_buffer);
 
@@ -310,8 +336,8 @@ bool bake_donut(
 
         // Read width of source donut's suffix index from its HashesOrder.bin or metadata
         // For standard source calculation:
-        const uint8_t src_bytes_per_suffix_idx = source_calc.bytes_per_local_pi();
-        const size_t src_hashes_entry_bytes     = source_calc.hashes_order_entry_size(src_bytes_per_suffix_idx);
+        const uint8_t src_bytes_per_suffix_idx = source_calculators[src_donut_idx].bytes_per_local_pi();
+        const size_t src_hashes_entry_bytes    = source_calculators[src_donut_idx].hashes_order_entry_size(src_bytes_per_suffix_idx);
 
         std::ifstream src_hashes_file(src_hashes_order_path, std::ios::binary);
         src_hashes_file.seekg(src_local_idx * src_hashes_entry_bytes);
@@ -320,7 +346,8 @@ bool bake_donut(
         src_hashes_file.read(reinterpret_cast<char*>(src_entry_bytes.data()), src_hashes_entry_bytes);
 
         typename DonutEntriesCalculator<HashBytesCount>::HashesOrderEntry src_entry{};
-        source_calc.read_hashes_order_entry_from_bytes(src_entry_bytes, src_bytes_per_suffix_idx, src_entry);
+        source_calculators[src_donut_idx].read_hashes_order_entry_from_bytes(
+            src_entry_bytes, src_bytes_per_suffix_idx, src_entry);
 
         if (src_entry.is_sentinel) {
             // Non-hash sentinel: write sentinel to destination HashesOrder.bin
