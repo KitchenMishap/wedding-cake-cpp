@@ -15,6 +15,7 @@ add_executable(wedding_cake
         include/tier_n_hydrator.hpp
         include/exceptions.hpp
         include/bake.hpp
+        include/mapped_file.hpp
 )
 
 # Statically link the C++ standard library so the user doesn't need to install it

@@ -7,6 +7,7 @@ add_executable(test_wedding_cake_app
         test_create_empty_B.cpp
         test_hashes_3x16384_b.cpp
         test_ingest_only.cpp
+        test_mapped_file.cpp
 )
 
 target_include_directories(test_wedding_cake_app PRIVATE ../include)
